@@ -90,9 +90,10 @@ const byTime = (a, b) => (SEC_ORDER[taskSec(a)] - SEC_ORDER[taskSec(b)]) || task
 const grpKey = (t) => `${t.doDate}|${taskSec(t)}`;
 const ordOf = (t) => (typeof t.order === 'number' ? t.order : Infinity);
 // 기본 정렬된 목록에서, 같은 칸의 할 일끼리만 자리를 바꿔 끼웁니다(일정 등 다른 항목은 제자리)
+// 완료·대기 등 상태와 상관없이 정한 순서를 따릅니다
 function applyManual(arr, getT = (x) => x) {
   const groups = new Map();
-  arr.forEach((x, i) => { const t = getT(x); if (!t || t.done) return; const k = grpKey(t); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(i); });
+  arr.forEach((x, i) => { const t = getT(x); if (!t) return; const k = grpKey(t); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(i); });
   const out = arr.slice();
   groups.forEach((idx) => {
     if (idx.length < 2) return;
@@ -589,6 +590,7 @@ function calendarHTML() {
   const openB = blocks.filter((b) => !isDoneB(b));
   const doneB = blocks.filter(isDoneB);
   const secCount = {}; openB.forEach((b) => { if (b.kind === 'task') secCount[b.sec] = (secCount[b.sec] || 0) + 1; });
+  const doneSec = {}; doneB.forEach((b) => { if (b.kind === 'task') doneSec[b.sec] = (doneSec[b.sec] || 0) + 1; });
   const tDone = dTasks.filter((t) => t.done).length;
   const eDone = dEvents.filter((e) => evDone(e)).length;
   const total = dTasks.length + dEvents.length;
@@ -627,7 +629,7 @@ function calendarHTML() {
       subs.length ? `<span>☑ ${subs.filter((x) => x.done).length}/${subs.length}</span>` : '',
       t.result ? '<span>★ 성과</span>' : '',
     ].filter(Boolean).join('<i class="dot">·</i>');
-    const dg = !t.done && secCount[b.sec] > 1 ? `P|${grpKey(t)}` : '';
+    const dg = (t.done ? doneSec[b.sec] : secCount[b.sec]) > 1 ? `${t.done ? 'PD' : 'P'}|${grpKey(t)}` : '';
     return `<div class="dpi task ${t.done ? 'done' : ''} ${high ? 'high' : ''} ${late ? 'late' : ''} ${doing ? 'doing' : ''} ${waiting ? 'waiting' : ''}"${dg ? ` data-dg="${dg}" data-tid="${t.id}"` : ''}>
       ${dragHandle(t, !!dg)}
       <div class="dpi-time ${slotOf(t)}">${esc(timeLabel(t) || '—')}</div>
@@ -706,14 +708,14 @@ function weekHTML(td) {
   const s = D.startOfWeek(state.cursor);
   const cols = Array.from({ length: 7 }, (_, i) => D.addDays(s, i)).map((day, i) => {
     const { blocks, tasks } = dayBlocks(day);
-    const sc = {}; blocks.forEach((b) => { if (b.kind === 'task' && !b.t.done) sc[b.sec] = (sc[b.sec] || 0) + 1; });
+    const sc = {}; blocks.forEach((b) => { if (b.kind === 'task') sc[b.sec] = (sc[b.sec] || 0) + 1; });
     const cls = ['wk-col', day === td ? 'today' : '', day === state.selDay ? 'sel' : '', i === 5 ? 'sat' : '', i === 6 ? 'sun' : ''].join(' ');
     return `<div class="${cls}">
       <button class="wk-head" data-act="pick-day" data-day="${day}" aria-label="${D.fmtLong(day)}">
         <span class="wd">${D.WD[i]}</span><span class="dn">${D.parse(day).getDate()}</span>
         <span class="cnt">${tasks.filter((t) => !t.done).length ? tasks.filter((t) => !t.done).length + '건' : ''}</span>
       </button>
-      <div class="wk-items">${stackHTML(blocks, (b) => (b.kind === 'event' ? eventChip(b.e) : b.kind === 'task' ? taskChip(b.t, day, !b.t.done && sc[b.sec] > 1 ? `W|${grpKey(b.t)}` : '') : projChip(b.s)))}</div>
+      <div class="wk-items">${stackHTML(blocks, (b) => (b.kind === 'event' ? eventChip(b.e) : b.kind === 'task' ? taskChip(b.t, day, sc[b.sec] > 1 ? `W|${grpKey(b.t)}` : '') : projChip(b.s)))}</div>
       <button class="wk-add" data-act="pick-day" data-day="${day}" aria-label="${D.fmtLong(day)}에 추가">+</button>
     </div>`;
   }).join('');
@@ -1104,7 +1106,13 @@ function endDrag(e) {
   if (to !== from && e && e.type === 'pointerup') {
     const ids = els.map((x) => x.dataset.tid);
     const [moved] = ids.splice(from, 1); ids.splice(to, 0, moved);
-    ids.forEach((id, i) => { const t = byId(id); if (t && t.order !== (i + 1) * 10) saveTask(id, { order: (i + 1) * 10 }, { quiet: true }); });
+    const mt = byId(moved);
+    const full = mt ? applyManual(state.tasks.filter((x) => (x.space || 'work') === (mt.space || 'work') && grpKey(x) === grpKey(mt))
+      .sort((a, b) => byTime(a, b) || (PRIO_ORDER[a.priority] - PRIO_ORDER[b.priority]) || (a.createdAt - b.createdAt))).map((x) => x.id) : ids;
+    const vis = new Set(ids); let k = 0;
+    const merged = full.map((id) => (vis.has(id) ? ids[k++] : id));
+    ids.forEach((id) => { if (!merged.includes(id)) merged.push(id); });
+    merged.forEach((id, i) => { const t = byId(id); if (t && t.order !== (i + 1) * 10) saveTask(id, { order: (i + 1) * 10 }, { quiet: true }); });
     renderMain();
   } else if (dirty) renderMain();
 }
