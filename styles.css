@@ -443,3 +443,19 @@ div.dpi-body { cursor: default; }
 .ci-waiting { margin-bottom: 3px; font-size: 10.5px; padding: 0 6px 0 5px; }
 .dpi.waiting, .dpi.waiting.high { outline: 2px dashed #98a2b3; outline-offset: -2px; background: #f2f4f7; }
 .dpi-tag.waiting { margin-right: 6px; vertical-align: 1px; }
+
+/* ---------- 끌어서 순서 바꾸기 ---------- */
+.row, .dpi.task { position: relative; }
+.drag-h { position: absolute; left: 0; top: 0; bottom: 0; width: 18px; display: flex; align-items: center; justify-content: center; cursor: grab; touch-action: none; color: #b4bac5; z-index: 1; }
+.drag-h i { width: 6px; height: 14px; background-image: radial-gradient(currentColor 1.3px, transparent 1.4px); background-size: 3px 4.6px; background-position: 0 0; }
+.drag-h:hover { color: var(--muted); }
+.dpi .drag-h { width: 16px; }
+[data-dg] { transition: transform .15s ease; }
+[data-dg].dragging { transition: none; z-index: 5; background: var(--surface); box-shadow: 0 8px 24px rgba(16, 24, 40, .18); border-radius: 10px; }
+[data-dg].dragging .drag-h { cursor: grabbing; color: var(--accent); }
+body.is-dragging { user-select: none; -webkit-user-select: none; cursor: grabbing; }
+@media (prefers-reduced-motion: reduce) { [data-dg] { transition: none; } }
+/* 손잡이 자리 확보: 체크박스와 겹치지 않게 목록 줄 왼쪽 여백을 조금 넓힘 */
+.rows > .row { padding-left: 18px; }
+@media (max-width: 640px) { .rows > .row { padding-left: 16px; } }
+.rows > .row .drag-h { width: 18px; }

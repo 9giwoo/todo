@@ -86,6 +86,22 @@ const taskSec = (x) => slotOf(x) || 'any';
 const taskKey = (x) => x.doTime || (x.slot === 'am' ? '11:59' : x.slot === 'pm' ? '23:58' : '');
 const timeLabel = (x) => x.doTime || (x.slot === 'am' ? '오전' : x.slot === 'pm' ? '오후' : '');
 const byTime = (a, b) => (SEC_ORDER[taskSec(a)] - SEC_ORDER[taskSec(b)]) || taskKey(a).localeCompare(taskKey(b));
+// 내가 정한 순서: 같은 날의 같은 칸(시간 미정·오전·오후) 안에서만 적용
+const grpKey = (t) => `${t.doDate}|${taskSec(t)}`;
+const ordOf = (t) => (typeof t.order === 'number' ? t.order : Infinity);
+// 기본 정렬된 목록에서, 같은 칸의 할 일끼리만 자리를 바꿔 끼웁니다(일정 등 다른 항목은 제자리)
+function applyManual(arr, getT = (x) => x) {
+  const groups = new Map();
+  arr.forEach((x, i) => { const t = getT(x); if (!t || t.done) return; const k = grpKey(t); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(i); });
+  const out = arr.slice();
+  groups.forEach((idx) => {
+    if (idx.length < 2) return;
+    const sorted = idx.map((i, j) => [arr[i], j]).sort((p, q) => (ordOf(getT(p[0])) - ordOf(getT(q[0]))) || (p[1] - q[1]));
+    idx.forEach((i, j) => { out[i] = sorted[j][0]; });
+  });
+  return out;
+}
+const dragHandle = (t, on) => (on ? `<span class="drag-h" title="끌어서 순서 바꾸기" aria-label="${esc(t.title)} 순서 바꾸기"><i></i></span>` : '');
 
 /* ---------------- 시작 ---------------- */
 async function init() {
@@ -178,6 +194,8 @@ function applyLocal(id, patch) {
 }
 
 function saveTask(id, patch, { quiet } = {}) {
+  const prev = byId(id);
+  if (prev && typeof prev.order === 'number' && !('order' in patch) && grpKey({ ...prev, ...patch }) !== grpKey(prev)) patch = { ...patch, order: null };
   const t = applyLocal(id, patch);
   if (!quiet) renderMain();
   writeTask(id, patch);
@@ -271,6 +289,7 @@ function render() {
 
 function renderMain() {
   if (!state.user) return;
+  if (drag) { drag.dirty = true; return; }
   const main = $('#main');
   if (!state.loaded.tasks) { main.innerHTML = '<div class="boot">불러오는 중…</div>'; return; }
   const keep = captureFocus(main);
@@ -314,7 +333,7 @@ function chipsHTML(t) {
   return c.join('');
 }
 
-function rowHTML(t, { showDate = true } = {}) {
+function rowHTML(t, { showDate = true, dg = '' } = {}) {
   const td = D.today();
   const late = isOverdue(t, td);
   const high = t.priority === 'high' && !t.done;
@@ -326,7 +345,8 @@ function rowHTML(t, { showDate = true } = {}) {
   const doing = t.status === 'doing' && !t.done;
   const waiting = isWaiting(t);
   const cls = ['row', high ? 'high' : '', late ? 'late' : '', doing ? 'doing' : '', waiting ? 'waiting' : '', t.done ? 'done' : '', sel ? 'sel' : ''].join(' ');
-  return `<div class="${cls}">
+  return `<div class="${cls}"${dg ? ` data-dg="${dg}" data-tid="${t.id}"` : ''}>
+    ${dragHandle(t, !!dg)}
     <input type="checkbox" class="chk" data-act="toggle" data-id="${t.id}" ${t.done ? 'checked' : ''} aria-label="${esc(t.title)} 완료">
     <button class="row-main" data-act="open" data-id="${t.id}">
       ${chipsHTML(t)}
@@ -368,9 +388,13 @@ let quickDate = D.today();
 function listHTML() {
   const td = D.today();
   const all = modeTasks();
-  const late = all.filter((t) => isOverdue(t, td)).sort((a, b) => a.doDate.localeCompare(b.doDate) || (PRIO_ORDER[a.priority] - PRIO_ORDER[b.priority]));
+  const late = applyManual(all.filter((t) => isOverdue(t, td)).sort((a, b) => a.doDate.localeCompare(b.doDate) || byTime(a, b) || (PRIO_ORDER[a.priority] - PRIO_ORDER[b.priority]) || (a.createdAt - b.createdAt)));
   const next = all.filter((t) => !t.done && !isOverdue(t, td))
     .sort((a, b) => a.doDate.localeCompare(b.doDate) || byTime(a, b) || (PRIO_ORDER[a.priority] - PRIO_ORDER[b.priority]) || (a.createdAt - b.createdAt));
+  const nextM = applyManual(next);
+  // 같은 칸에 2개 이상 있을 때만 손잡이 표시
+  const cnt = (list, p) => { const m = new Map(); list.forEach((t) => { const k = p + grpKey(t); m.set(k, (m.get(k) || 0) + 1); }); return (t) => (m.get(p + grpKey(t)) > 1 ? p + grpKey(t) : ''); };
+  const dgL = cnt(late, 'L|'); const dgN = cnt(nextM, 'N|');
   const done = all.filter((t) => t.done).sort((a, b) => (b.completedAt || 0) - (a.completedAt || 0)).slice(0, 50);
   const noun = MODE[state.mode].noun;
   const sel = byId(state.selected[state.mode]);
@@ -379,9 +403,9 @@ function listHTML() {
     <section class="card list-card">
       ${quickFormHTML('q', quickDate)}
       <div class="rows">
-        ${late.length ? `<div class="group-h late">밀린 ${noun} ${late.length}</div>${late.map((t) => rowHTML(t)).join('')}` : ''}
+        ${late.length ? `<div class="group-h late">밀린 ${noun} ${late.length}</div>${late.map((t) => rowHTML(t, { dg: dgL(t) })).join('')}` : ''}
         <div class="group-h">예정된 ${noun} ${next.length}</div>
-        ${next.length ? next.map((t) => rowHTML(t)).join('') : `<div class="empty">예정된 ${noun}이 없어요. 위에서 추가해 보세요.</div>`}
+        ${next.length ? nextM.map((t) => rowHTML(t, { dg: dgN(t) })).join('') : `<div class="empty">예정된 ${noun}이 없어요. 위에서 추가해 보세요.</div>`}
         <button class="group-h toggle" data-act="toggle-done" aria-expanded="${state.showDone}">완료 ${done.length}${done.length >= 50 ? '+' : ''} ${state.showDone ? '▴' : '▾'}</button>
         ${state.showDone ? done.map((t) => rowHTML(t)).join('') : ''}
       </div>
@@ -502,7 +526,7 @@ function dayBlocks(day) {
     ...proj.map((s) => { const tp = s.template || {}; return { kind: 'proj', s, sec: taskSec(tp), key: taskKey(tp), rank: 2 }; }),
   ];
   blocks.sort((a, b) => (SEC_ORDER[a.sec] - SEC_ORDER[b.sec]) || a.key.localeCompare(b.key) || (a.rank - b.rank));
-  return { blocks, tasks, events, proj };
+  return { blocks: applyManual(blocks, (b) => (b.kind === 'task' ? b.t : null)), tasks, events, proj };
 }
 const SEC_LABEL = { am: '오전', pm: '오후' };
 function stackHTML(blocks, render) {
@@ -552,6 +576,7 @@ function calendarHTML() {
   const isDoneB = (b) => (b.kind === 'task' ? !!b.t.done : b.kind === 'event' ? evDone(b.e) : false);
   const openB = blocks.filter((b) => !isDoneB(b));
   const doneB = blocks.filter(isDoneB);
+  const secCount = {}; openB.forEach((b) => { if (b.kind === 'task') secCount[b.sec] = (secCount[b.sec] || 0) + 1; });
   const tDone = dTasks.filter((t) => t.done).length;
   const eDone = dEvents.filter((e) => evDone(e)).length;
   const total = dTasks.length + dEvents.length;
@@ -590,7 +615,9 @@ function calendarHTML() {
       subs.length ? `<span>☑ ${subs.filter((x) => x.done).length}/${subs.length}</span>` : '',
       t.result ? '<span>★ 성과</span>' : '',
     ].filter(Boolean).join('<i class="dot">·</i>');
-    return `<div class="dpi task ${t.done ? 'done' : ''} ${high ? 'high' : ''} ${late ? 'late' : ''} ${doing ? 'doing' : ''} ${waiting ? 'waiting' : ''}">
+    const dg = !t.done && secCount[b.sec] > 1 ? `P|${grpKey(t)}` : '';
+    return `<div class="dpi task ${t.done ? 'done' : ''} ${high ? 'high' : ''} ${late ? 'late' : ''} ${doing ? 'doing' : ''} ${waiting ? 'waiting' : ''}"${dg ? ` data-dg="${dg}" data-tid="${t.id}"` : ''}>
+      ${dragHandle(t, !!dg)}
       <div class="dpi-time ${slotOf(t)}">${esc(timeLabel(t) || '—')}</div>
       <input type="checkbox" class="chk" data-act="toggle" data-id="${t.id}" ${t.done ? 'checked' : ''} aria-label="${esc(t.title)} 완료">
       <button class="dpi-body" data-act="open" data-id="${t.id}">
@@ -1025,6 +1052,50 @@ document.addEventListener('submit', async (e) => {
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && state.overlay) closeOverlay();
 });
+
+/* 끌어서 순서 바꾸기: 손잡이(⋮⋮)를 잡고 같은 칸 안에서 위아래로 */
+let drag = null;
+const pageY = (e) => e.clientY + window.scrollY;
+document.addEventListener('pointerdown', (e) => {
+  const h = e.target.closest('.drag-h'); if (!h || drag) return;
+  const item = h.closest('[data-dg]'); if (!item) return;
+  e.preventDefault();
+  const els = [...item.parentElement.querySelectorAll(':scope > [data-dg]')].filter((x) => x.dataset.dg === item.dataset.dg);
+  const mids = els.map((x) => { const r = x.getBoundingClientRect(); return r.top + window.scrollY + r.height / 2; });
+  const from = els.indexOf(item);
+  drag = { item, els, mids, from, to: from, y0: pageY(e), pid: e.pointerId, step: item.getBoundingClientRect().height + 4, dirty: false };
+  item.classList.add('dragging'); document.body.classList.add('is-dragging');
+});
+document.addEventListener('pointermove', (e) => {
+  if (!drag || e.pointerId !== drag.pid) return;
+  e.preventDefault();
+  if (e.clientY < 70) window.scrollBy(0, -14); else if (e.clientY > window.innerHeight - 90) window.scrollBy(0, 14);
+  const dy = pageY(e) - drag.y0;
+  const c = drag.mids[drag.from] + dy;
+  let to = 0; drag.mids.forEach((m, j) => { if (j !== drag.from && m < c) to += 1; });
+  drag.to = to;
+  drag.item.style.transform = `translateY(${dy}px)`;
+  drag.els.forEach((x, j) => {
+    if (j === drag.from) return;
+    const sh = j > drag.from && j <= to ? -drag.step : (j < drag.from && j >= to ? drag.step : 0);
+    x.style.transform = sh ? `translateY(${sh}px)` : '';
+  });
+}, { passive: false });
+function endDrag(e) {
+  if (!drag || (e && e.pointerId !== drag.pid)) return;
+  const { els, from, to, dirty } = drag;
+  els.forEach((x) => { x.style.transform = ''; x.classList.remove('dragging'); });
+  document.body.classList.remove('is-dragging');
+  drag = null;
+  if (to !== from && e && e.type === 'pointerup') {
+    const ids = els.map((x) => x.dataset.tid);
+    const [moved] = ids.splice(from, 1); ids.splice(to, 0, moved);
+    ids.forEach((id, i) => { const t = byId(id); if (t && t.order !== (i + 1) * 10) saveTask(id, { order: (i + 1) * 10 }, { quiet: true }); });
+    renderMain();
+  } else if (dirty) renderMain();
+}
+document.addEventListener('pointerup', endDrag);
+document.addEventListener('pointercancel', endDrag);
 
 /* 안드로이드 뒤로가기: 바로 꺼지지 않게
    - 상세/설정 창이 열려 있으면 창만 닫기
