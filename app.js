@@ -140,7 +140,18 @@ async function init() {
   setInterval(() => { if (D.today() !== lastDay) { lastDay = D.today(); scheduleGenerate(); render(); } }, 60_000);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && state.user) { scheduleGenerate(); loadEvents(); } });
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
+    navigator.serviceWorker.register('sw.js').then((reg) => {
+      // 앱으로 돌아올 때마다 새 버전이 올라왔는지 확인
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+    }).catch(() => {});
+    // 새 버전이 적용되면 화면을 새로 불러와 예전 코드가 남지 않게(입력 중·창 열림·끄는 중이면 기다렸다가)
+    let hadCtrl = !!navigator.serviceWorker.controller; let needReload = false;
+    const safe = () => !state.overlay && !drag && !(document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName));
+    const tryReload = () => { if (needReload && safe()) location.reload(); };
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (!hadCtrl) { hadCtrl = true; return; } needReload = true; tryReload(); });
+    document.addEventListener('visibilitychange', tryReload);
+    document.addEventListener('focusout', () => setTimeout(tryReload, 300));
+    setInterval(tryReload, 30_000);
   }
 }
 
@@ -538,14 +549,15 @@ function stackHTML(blocks, render) {
   return out.join('');
 }
 
-function taskChip(t, day) {
+function taskChip(t, day, dg = '') {
   const late = isOverdue(t);
   const high = t.priority === 'high' && !t.done;
   const top = [timeLabel(t), isRepeating(t.repeat) ? '↻' : '', t.space === 'personal' ? t.category : [t.brand, t.media].filter(Boolean).join(' · '), late ? '밀림' : '', high ? '높음' : ''].filter(Boolean).join(' · ');
   const due = t.dueDate && t.dueDate !== day ? `마감 ${D.md(t.dueDate)}${t.dueTime ? ' ' + t.dueTime : ''}` : (t.dueTime ? `마감 ${t.dueTime}` : '');
   const doing = t.status === 'doing' && !t.done;
   const waiting = isWaiting(t);
-  return `<button class="ci task ${late ? 'late' : ''} ${high ? 'high' : ''} ${doing ? 'doing' : ''} ${waiting ? 'waiting' : ''} ${t.done ? 'done' : ''}" data-act="open" data-id="${t.id}">
+  return `<button class="ci task ${late ? 'late' : ''} ${high ? 'high' : ''} ${doing ? 'doing' : ''} ${waiting ? 'waiting' : ''} ${t.done ? 'done' : ''}" data-act="open" data-id="${t.id}"${dg ? ` data-dg="${dg}" data-tid="${t.id}"` : ''}>
+    ${dragHandle(t, !!dg)}
     ${doing ? '<span class="ci-doing"><i></i>진행 중</span>' : ''}
     ${waiting ? '<span class="ci-waiting">⏸ 대기</span>' : ''}
     ${top ? `<span class="ci-top">${esc(top)}</span>` : ''}
@@ -694,13 +706,14 @@ function weekHTML(td) {
   const s = D.startOfWeek(state.cursor);
   const cols = Array.from({ length: 7 }, (_, i) => D.addDays(s, i)).map((day, i) => {
     const { blocks, tasks } = dayBlocks(day);
+    const sc = {}; blocks.forEach((b) => { if (b.kind === 'task' && !b.t.done) sc[b.sec] = (sc[b.sec] || 0) + 1; });
     const cls = ['wk-col', day === td ? 'today' : '', day === state.selDay ? 'sel' : '', i === 5 ? 'sat' : '', i === 6 ? 'sun' : ''].join(' ');
     return `<div class="${cls}">
       <button class="wk-head" data-act="pick-day" data-day="${day}" aria-label="${D.fmtLong(day)}">
         <span class="wd">${D.WD[i]}</span><span class="dn">${D.parse(day).getDate()}</span>
         <span class="cnt">${tasks.filter((t) => !t.done).length ? tasks.filter((t) => !t.done).length + '건' : ''}</span>
       </button>
-      <div class="wk-items">${stackHTML(blocks, (b) => (b.kind === 'event' ? eventChip(b.e) : b.kind === 'task' ? taskChip(b.t, day) : projChip(b.s)))}</div>
+      <div class="wk-items">${stackHTML(blocks, (b) => (b.kind === 'event' ? eventChip(b.e) : b.kind === 'task' ? taskChip(b.t, day, !b.t.done && sc[b.sec] > 1 ? `W|${grpKey(b.t)}` : '') : projChip(b.s)))}</div>
       <button class="wk-add" data-act="pick-day" data-day="${day}" aria-label="${D.fmtLong(day)}에 추가">+</button>
     </div>`;
   }).join('');
@@ -795,6 +808,7 @@ function settingsHTML() {
 
 /* ---------------- 이벤트 ---------------- */
 document.addEventListener('click', async (e) => {
+  if (e.target.closest('.drag-h')) { e.preventDefault(); return; }
   const modeBtn = e.target.closest('[data-mode]');
   if (modeBtn) { setMode(modeBtn.dataset.mode); return; }
   const viewBtn = e.target.closest('[data-view]');

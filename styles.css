@@ -459,3 +459,7 @@ body.is-dragging { user-select: none; -webkit-user-select: none; cursor: grabbin
 .rows > .row { padding-left: 18px; }
 @media (max-width: 640px) { .rows > .row { padding-left: 16px; } }
 .rows > .row .drag-h { width: 18px; }
+/* 캘린더 칸에서도 끌기: 손잡이는 오른쪽 위 */
+.ci.task[data-dg] { position: relative; padding-right: 20px; }
+.ci .drag-h { left: auto; right: 0; top: 0; bottom: auto; width: 20px; height: 26px; color: currentColor; opacity: .45; }
+.ci .drag-h:hover, .ci.dragging .drag-h { opacity: 1; }
