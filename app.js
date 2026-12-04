@@ -77,8 +77,9 @@ const listOf = (key) => (Array.isArray(state.settings[key]) ? state.settings[key
 const isWaiting = (t) => t.status === 'waiting' && !t.done;
 const isOverdue = (t, td = D.today()) => !t.done && t.doDate < td && !isWaiting(t);
 const hhmm = (ms) => { const d = new Date(ms); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
-// 오늘·지난 할 일은 내일로, 앞으로 할 일은 하루 뒤로
-const pushTarget = (t, td = D.today()) => (t.doDate <= td ? D.addDays(td, 1) : D.addDays(t.doDate, 1));
+// 할 날짜 기준 다음 날로(오늘 할 일은 내일, 밀린 할 일은 그 날짜의 다음 날)
+const pushTarget = (t) => D.addDays(t.doDate, 1);
+const pushLabel = (t, td = D.today()) => (t.doDate === td ? '내일로' : '다음 날');
 // 할 시간 · 오전/오후: 시간이 있으면 시간 기준, 없으면 오전/오후 표시 기준
 const SEC_ORDER = { any: 0, am: 1, pm: 2 };
 const slotOf = (x) => (x.doTime ? (x.doTime < '12:00' ? 'am' : 'pm') : (x.slot || ''));
@@ -372,7 +373,7 @@ function rowHTML(t, { showDate = true, dg = '' } = {}) {
       ${subs.length ? `<span class="meta">☑ ${subDone}/${subs.length}</span>` : ''}
       ${showDate ? `<span class="row-date ${late ? 'late' : t.doDate === td ? 'today' : ''}">${esc(dateTxt)}</span>` : ''}
     </button>
-    ${!t.done && t.doDate <= td ? `<button class="push-btn" data-act="push" data-id="${t.id}" title="할 날짜를 내일로 옮기기" aria-label="${esc(t.title)} 내일로 미루기">내일로 ›</button>` : ''}
+    ${!t.done && t.doDate <= td ? `<button class="push-btn" data-act="push" data-id="${t.id}" title="할 날짜를 다음 날(${esc(D.fmtShort(pushTarget(t)))})로 옮기기" aria-label="${esc(t.title)} ${pushLabel(t, td)} 미루기">${pushLabel(t, td)} ›</button>` : ''}
   </div>`;
 }
 
@@ -461,7 +462,7 @@ function detailHTML(t) {
       <div class="pills">${[['am', '오전'], ['pm', '오후']].map(([v, l]) => `<button class="pill slot-${v} ${slotOf(t) === v ? 'on' : ''}" data-act="slot" data-v="${v}" aria-pressed="${slotOf(t) === v}">${l}</button>`).join('')}</div>
     </div>
     ${late ? `<p class="warn">할 날짜가 ${D.diffDays(t.doDate, td)}일 지났어요. 완료하거나 날짜를 옮겨 주세요.</p>` : ''}
-    ${!t.done ? `<div class="d-move"><button class="btn ghost" data-act="push" data-id="${t.id}">${t.doDate <= td ? '내일로 미루기' : '하루 미루기'} <span class="muted">→ ${esc(D.fmtShort(pushTarget(t)))}</span></button></div>` : ''}
+    ${!t.done ? `<div class="d-move"><button class="btn ghost" data-act="push" data-id="${t.id}">${t.doDate === td ? '내일로 미루기' : '하루 미루기'} <span class="muted">→ ${esc(D.fmtShort(pushTarget(t)))}</span></button></div>` : ''}
     <div class="f"><span>반복</span>
       <div class="pills">${REPEAT_TYPES.map(([v, l]) => `<button class="pill ${rule.type === v ? 'on' : ''}" data-act="repeat" data-v="${v}" aria-pressed="${rule.type === v}">${l}</button>`).join('')}</div>
       ${rule.type === 'weekly' ? `<div class="wdays">${D.WD.map((w, i) => `<button class="wdb ${rule.days.includes(i) ? 'on' : ''}" data-act="wday" data-v="${i}" aria-pressed="${rule.days.includes(i)}" aria-label="${w}요일">${w}</button>`).join('')}</div>` : ''}
@@ -638,7 +639,7 @@ function calendarHTML() {
         <span class="dpi-title">${doing ? '<span class="dpi-tag doing"><i></i>진행 중</span>' : ''}${waiting ? '<span class="dpi-tag waiting">⏸ 대기</span>' : ''}${high ? '<span class="dpi-tag high">높음</span>' : ''}${late ? '<span class="dpi-tag late">밀림</span>' : ''}${esc(t.title)}</span>
         ${meta ? `<span class="dpi-meta">${meta}</span>` : ''}
       </button>
-      ${!t.done && t.doDate <= td ? `<button class="push-btn" data-act="push" data-id="${t.id}" title="할 날짜를 내일로 옮기기" aria-label="${esc(t.title)} 내일로 미루기">내일로 ›</button>` : ''}
+      ${!t.done && t.doDate <= td ? `<button class="push-btn" data-act="push" data-id="${t.id}" title="할 날짜를 다음 날(${esc(D.fmtShort(pushTarget(t)))})로 옮기기" aria-label="${esc(t.title)} ${pushLabel(t, td)} 미루기">${pushLabel(t, td)} ›</button>` : ''}
     </div>`;
   };
   const dpStack = (list) => {
@@ -708,14 +709,20 @@ function weekHTML(td) {
   const s = D.startOfWeek(state.cursor);
   const cols = Array.from({ length: 7 }, (_, i) => D.addDays(s, i)).map((day, i) => {
     const { blocks, tasks } = dayBlocks(day);
-    const sc = {}; blocks.forEach((b) => { if (b.kind === 'task') sc[b.sec] = (sc[b.sec] || 0) + 1; });
+    // 완료한 할 일·일정은 칸 맨 위로(완료 안에서는 정한 순서대로), 나머지는 시간 칸별로
+    const isDoneBlk = (b) => (b.kind === 'task' ? !!b.t.done : b.kind === 'event' ? evDone(b.e) : false);
+    const topB = blocks.filter(isDoneBlk); const restB = blocks.filter((b) => !isDoneBlk(b));
+    const sc = {}; const dc = {};
+    blocks.forEach((b) => { if (b.kind === 'task') { const m = b.t.done ? dc : sc; m[b.sec] = (m[b.sec] || 0) + 1; } });
+    const chip = (b) => (b.kind === 'event' ? eventChip(b.e) : b.kind === 'task'
+      ? taskChip(b.t, day, (b.t.done ? dc : sc)[b.sec] > 1 ? `${b.t.done ? 'WD' : 'W'}|${grpKey(b.t)}` : '') : projChip(b.s));
     const cls = ['wk-col', day === td ? 'today' : '', day === state.selDay ? 'sel' : '', i === 5 ? 'sat' : '', i === 6 ? 'sun' : ''].join(' ');
     return `<div class="${cls}">
       <button class="wk-head" data-act="pick-day" data-day="${day}" aria-label="${D.fmtLong(day)}">
         <span class="wd">${D.WD[i]}</span><span class="dn">${D.parse(day).getDate()}</span>
         <span class="cnt">${tasks.filter((t) => !t.done).length ? tasks.filter((t) => !t.done).length + '건' : ''}</span>
       </button>
-      <div class="wk-items">${stackHTML(blocks, (b) => (b.kind === 'event' ? eventChip(b.e) : b.kind === 'task' ? taskChip(b.t, day, sc[b.sec] > 1 ? `W|${grpKey(b.t)}` : '') : projChip(b.s)))}</div>
+      <div class="wk-items">${topB.map(chip).join('')}${stackHTML(restB, chip)}</div>
       <button class="wk-add" data-act="pick-day" data-day="${day}" aria-label="${D.fmtLong(day)}에 추가">+</button>
     </div>`;
   }).join('');
