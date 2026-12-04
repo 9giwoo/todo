@@ -463,3 +463,22 @@ body.is-dragging { user-select: none; -webkit-user-select: none; cursor: grabbin
 .ci.task[data-dg] { position: relative; padding-right: 20px; }
 .ci .drag-h { left: auto; right: 0; top: 0; bottom: auto; width: 20px; height: 26px; color: currentColor; opacity: .45; }
 .ci .drag-h:hover, .ci.dragging .drag-h { opacity: 1; }
+
+/* ---------- 디데이 ---------- */
+.dday-bar { flex-basis: 100%; order: 10; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin-top: -4px; }
+.dday-bar::-webkit-scrollbar { display: none; }
+.dday { flex: none; display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--surface); border-radius: 99px; padding: 4px 11px 4px 5px; font-size: 12.5px; color: var(--ink-2); cursor: pointer; white-space: nowrap; }
+.dday b { font-size: 11.5px; font-weight: 800; color: var(--accent-ink); background: var(--accent-soft); border-radius: 99px; padding: 1px 7px; font-variant-numeric: tabular-nums; }
+.dday.soon b { color: #fff; background: var(--accent); }
+.dday.today { border-color: var(--high); }
+.dday.today b { color: #fff; background: var(--high); }
+.dday.add { color: var(--muted); border-style: dashed; padding: 4px 11px; }
+.dd-list { margin: 6px 0; }
+.dd-item { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line-2); }
+.dd-item b { font-size: 12px; font-weight: 800; color: var(--accent-ink); min-width: 52px; font-variant-numeric: tabular-nums; }
+.dd-item .dd-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dd-item.past { opacity: .55; }
+.dd-add { flex-wrap: wrap; }
+.dd-add input[name="title"] { flex: 1 1 160px; }
+.dd-add input[name="date"] { flex: 0 1 150px; }
+@media (max-width: 899px) { .dday-bar { order: 4; margin-top: 0; } }

@@ -296,8 +296,21 @@ function render() {
   $('#title').textContent = MODE[state.mode].title;
   const left = modeTasks().filter((t) => !t.done).length;
   $('#subtitle').textContent = `${D.fmtLong(D.today())} · 남은 ${MODE[state.mode].noun} ${left}개`;
+  renderDday();
   renderMain();
   renderOverlay();
+}
+
+/* ---------- 디데이: 모드별로 따로, 오늘 기준, D-Day 다음 날부터 상단에서 숨김 ---------- */
+const ddays = () => (Array.isArray(state.settings.ddays) ? state.settings.ddays : []);
+const ddayLabel = (date, td = D.today()) => { const n = D.diffDays(td, date); return n === 0 ? 'D-Day' : n > 0 ? `D-${n}` : `D+${-n}`; };
+function renderDday() {
+  const el = $('#dday'); if (!el) return;
+  const td = D.today();
+  const list = ddays().filter((x) => x.space === state.mode && x.date >= td).sort((a, b) => a.date.localeCompare(b.date));
+  el.innerHTML = list.map((x) => `<button class="dday ${x.date === td ? 'today' : D.diffDays(td, x.date) <= 7 ? 'soon' : ''}" data-act="dday-open" title="${esc(D.fmtLong(x.date))}">
+      <b>${ddayLabel(x.date, td)}</b><span>${esc(x.title)}</span></button>`).join('')
+    + `<button class="dday add" data-act="dday-open" aria-label="디데이 추가·편집">+ 디데이</button>`;
 }
 
 function renderMain() {
@@ -807,6 +820,13 @@ function settingsHTML() {
     <h3>${work ? '업무 분류' : '개인 분류'} <span class="muted small">(${work ? '업무' : '개인'} 모드에서 편집 중)</span></h3>
     <p class="muted small">이름을 고치면 그 이름을 쓰던 ${work ? '업무' : '할 일'}도 모두 함께 바뀌어요. 삭제해도 이미 적힌 ${work ? '업무' : '할 일'}의 표시는 그대로 남아요.</p>
     <div class="set-grid">${work ? listBlock('workBrands', '브랜드') + listBlock('workMedia', '매체') : listBlock('personalCategories', '분류')}</div>
+    <h3 id="set-dday">디데이 <span class="muted small">(${work ? '업무' : '개인'} 모드)</span></h3>
+    <p class="muted small">상단에 오늘 기준으로 보여요. 당일까지 보이고, 다음 날부터는 상단에서 사라져요.</p>
+    <div class="dd-list">${ddays().filter((x) => x.space === state.mode).sort((a, b) => a.date.localeCompare(b.date)).map((x) => `<div class="dd-item ${x.date < D.today() ? 'past' : ''}">
+        <b>${ddayLabel(x.date)}</b><span class="dd-t">${esc(x.title)}</span><span class="muted small">${esc(D.fmtShort(x.date))}</span>
+        <button class="icon-btn small" data-act="dday-del" data-id="${esc(x.id)}" aria-label="${esc(x.title)} 디데이 삭제"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>`).join('') || '<p class="muted small">아직 없어요.</p>'}</div>
+    <form class="set-add dd-add" data-form="dday-add"><input name="title" placeholder="이름 (예: 런칭일)" autocomplete="off" aria-label="디데이 이름"><input name="date" type="date" value="${D.today()}" aria-label="디데이 날짜"><button class="btn small ghost">추가</button></form>
     <h3>구글 캘린더 (보기 전용)</h3>
     <p class="muted small">업무 모드에는 회사 계정, 개인 모드에는 개인 계정의 캘린더가 보여요.</p>
     ${calRow('work')}${calRow('personal')}
@@ -833,6 +853,16 @@ document.addEventListener('click', async (e) => {
     case 'login': store.signIn().catch(fail); break;
     case 'logout': closeOverlay(); store.signOut().catch(fail); break;
     case 'settings': state.overlay = { type: 'settings' }; renderOverlay(); break;
+    case 'dday-open': {
+      state.overlay = { type: 'settings' }; renderOverlay();
+      setTimeout(() => { const h = document.getElementById('set-dday'); if (h) h.scrollIntoView({ block: 'start' }); const i = $('form[data-form="dday-add"] input[name="title"]'); if (i && !ddays().some((x) => x.space === state.mode)) i.focus(); }, 0);
+      break;
+    }
+    case 'dday-del': {
+      const next = ddays().filter((x) => x.id !== el.dataset.id);
+      state.settings.ddays = next; Promise.resolve(store.saveSettings({ ddays: next })).catch(fail);
+      renderOverlay(); renderDday(); break;
+    }
     case 'close': if (state.overlay) closeOverlay(); else { state.selected[state.mode] = null; renderMain(); } break;
     case 'toggle': e.preventDefault(); toggleDone(el.dataset.id); break;
     case 'open': openTask(el.dataset.id); break;
@@ -1060,6 +1090,14 @@ document.addEventListener('submit', async (e) => {
     saveTask(t.id, { subtasks: [...(t.subtasks || []), { text, done: false }] });
     refreshDetail();
     setTimeout(() => { const n = document.getElementById('d-subnew'); if (n) n.focus(); }, 0);
+  } else if (kind === 'dday-add') {
+    const title = form.elements['title'].value.trim(); const date = form.elements['date'].value;
+    if (!title) { toast('디데이 이름을 적어 주세요'); return; }
+    if (!date) { toast('날짜를 골라 주세요'); return; }
+    const next = [...ddays(), { id: `d${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`, title, date, space: state.mode }];
+    state.settings.ddays = next; Promise.resolve(store.saveSettings({ ddays: next })).catch(fail);
+    renderOverlay(); renderDday();
+    toast(`${title} ${ddayLabel(date)} 추가했어요`);
   } else if (kind === 'set-add') {
     const key = form.dataset.key; const v = form.v.value.trim();
     if (!v) return;
