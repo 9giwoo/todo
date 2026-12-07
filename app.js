@@ -313,13 +313,15 @@ function renderDday() {
     + `<button class="dday add" data-act="dday-open" aria-label="디데이 추가·편집">+ 디데이</button>`;
 }
 
+let rendering = false; // 화면을 다시 그리는 중(이때 생기는 포커스 이동은 사용자가 한 게 아님)
 function renderMain() {
   if (!state.user) return;
   if (drag) { drag.dirty = true; return; }
   const main = $('#main');
   if (!state.loaded.tasks) { main.innerHTML = '<div class="boot">불러오는 중…</div>'; return; }
   const keep = captureFocus(main);
-  main.innerHTML = state.view === 'calendar' ? calendarHTML() : listHTML();
+  rendering = true;
+  try { main.innerHTML = state.view === 'calendar' ? calendarHTML() : listHTML(); } finally { rendering = false; }
   restoreFocus(main, keep);
   const left = modeTasks().filter((t) => !t.done).length;
   $('#subtitle').textContent = `${D.fmtLong(D.today())} · 남은 ${MODE[state.mode].noun} ${left}개`;
@@ -586,6 +588,29 @@ const evDone = (e) => state.checks.has(evKey(state.mode, e));
 const eventChip = (e) => { const done = evDone(e); return `<div class="ci event ${done ? 'done' : ''}" title="${esc(MODE[state.mode].cal)} (보기 전용)"><span class="ci-top"><button class="ev-chk ${done ? 'on' : ''}" data-act="ev-toggle" data-ev="${esc(e.id)}" aria-pressed="${done}" aria-label="${esc(e.title)} 완료 표시">${done ? '✓' : ''}</button>${esc(e.time)}</span><span class="ci-title">${esc(e.title)}</span></div>`; };
 const projChip = (s) => `<div class="ci proj" title="앞으로 생길 반복 회차"><span class="ci-top">${esc([timeLabel(s.template || {}), '↻ 예정'].filter(Boolean).join(' · '))}</span><span class="ci-title">${esc((s.template || {}).title || '')}</span></div>`;
 
+/* ---------- 캘린더 월별 메모: 모드별로 따로, 누르면 그 자리에서 고치고 다른 곳을 누르면 저장 ---------- */
+// 주간 화면은 그 주 월요일이 속한 달
+const memoKey = () => `${state.mode}|${(state.calView === 'week' ? D.startOfWeek(state.cursor) : state.cursor).slice(0, 7)}`;
+const memos = () => (state.settings.memos && typeof state.settings.memos === 'object' ? state.settings.memos : {});
+function memoHTML() {
+  const k = memoKey(); const txt = memos()[k] || ''; const mon = Number(k.slice(-2));
+  if (state.memoEdit === k) {
+    return `<div class="mmemo editing"><div class="mmemo-h"><span>📌 ${mon}월 메모</span><span class="muted small">다른 곳을 누르면 저장돼요</span></div>
+      <textarea id="mmemo-ta" data-memo="${esc(k)}" rows="3" placeholder="이 달에 기억할 내용을 적어 보세요" aria-label="${mon}월 메모">${esc(state.memoDraft == null ? txt : state.memoDraft)}</textarea></div>`;
+  }
+  return `<div class="mmemo ${txt ? '' : 'empty'}" role="button" tabindex="0" data-act="memo-edit" aria-label="${mon}월 메모 고치기">
+    <div class="mmemo-h"><span>📌 ${mon}월 메모</span>${txt ? '<span class="mmemo-pen">✎</span>' : ''}</div>
+    ${txt ? `<div class="mmemo-t">${esc(txt)}</div>` : '<div class="mmemo-t muted">이 달에 기억할 내용을 적어 보세요</div>'}
+  </div>`;
+}
+function saveMemo(k, text) {
+  const v = text.replace(/\s+$/, '');
+  if ((memos()[k] || '') === v) return;
+  const next = { ...memos(), [k]: v };
+  state.settings.memos = next;
+  Promise.resolve(store.saveSettings({ memos: next })).catch(fail);
+}
+
 function calendarHTML() {
   const td = D.today();
   const info = state.evInfo[state.mode] || {};
@@ -693,6 +718,7 @@ function calendarHTML() {
           <button class="${state.calView === 'month' ? 'on' : ''}" data-act="cal-view" data-v="month" aria-pressed="${state.calView === 'month'}">월</button>
         </div>
       </div>
+      ${memoHTML()}
       <div class="cal-legend">
         <label><input type="checkbox" class="chk" data-act="show-tasks" ${state.showTasks ? 'checked' : ''}><i class="sw task"></i>${state.mode === 'work' ? '내 업무' : '내 할 일'}</label>
         <label><input type="checkbox" class="chk" data-act="show-events" ${state.showEvents ? 'checked' : ''}><i class="sw event"></i>${calName} <span class="muted">(보기 전용)</span></label>
@@ -853,6 +879,12 @@ document.addEventListener('click', async (e) => {
     case 'login': store.signIn().catch(fail); break;
     case 'logout': closeOverlay(); store.signOut().catch(fail); break;
     case 'settings': state.overlay = { type: 'settings' }; renderOverlay(); break;
+    case 'memo-edit': {
+      const k = memoKey(); state.memoEdit = k; state.memoDraft = memos()[k] || '';
+      const box = el.closest('.mmemo'); if (box) box.outerHTML = memoHTML();
+      const ta = document.getElementById('mmemo-ta'); if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
+      break;
+    }
     case 'dday-open': {
       state.overlay = { type: 'settings' }; renderOverlay();
       setTimeout(() => { const h = document.getElementById('set-dday'); if (h) h.scrollIntoView({ block: 'start' }); const i = $('form[data-form="dday-add"] input[name="title"]'); if (i && !ddays().some((x) => x.space === state.mode)) i.focus(); }, 0);
@@ -1030,6 +1062,7 @@ function renderListOnly() {
 
 document.addEventListener('input', (e) => {
   const el = e.target;
+  if (el.id === 'mmemo-ta') { state.memoDraft = el.value; el.style.height = 'auto'; el.style.height = `${el.scrollHeight + 2}px`; return; }
   if (el.dataset && el.dataset.f && ['title', 'memo', 'result'].includes(el.dataset.f)) fieldSave(el, false);
 });
 document.addEventListener('change', (e) => {
@@ -1058,6 +1091,13 @@ document.addEventListener('change', (e) => {
 });
 document.addEventListener('focusout', (e) => {
   const el = e.target;
+  if (el.id === 'mmemo-ta') {
+    if (rendering) return; // 동기화로 다시 그려지는 중: 고치던 글(memoDraft)은 그대로 이어서
+    // 화면 전체를 다시 그리지 않고 메모 칸만 바꿔서, 누른 버튼(다음 달 등)이 그대로 동작하게
+    saveMemo(el.dataset.memo, el.value); state.memoEdit = null; state.memoDraft = null;
+    const box = el.closest('.mmemo'); if (box) box.outerHTML = memoHTML();
+    return;
+  }
   if (el.dataset && el.dataset.f && ['title', 'memo', 'result'].includes(el.dataset.f)) fieldSave(el, true);
 });
 
@@ -1111,6 +1151,8 @@ document.addEventListener('submit', async (e) => {
 });
 
 document.addEventListener('keydown', (e) => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.classList && e.target.classList.contains('mmemo') && !state.memoEdit) { e.preventDefault(); e.target.click(); return; }
+  if (e.key === 'Escape' && e.target.id === 'mmemo-ta') { e.target.blur(); return; }
   if (e.key === 'Escape' && state.overlay) closeOverlay();
 });
 

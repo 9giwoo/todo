@@ -482,3 +482,14 @@ body.is-dragging { user-select: none; -webkit-user-select: none; cursor: grabbin
 .dd-add input[name="title"] { flex: 1 1 160px; }
 .dd-add input[name="date"] { flex: 0 1 150px; }
 @media (max-width: 899px) { .dday-bar { order: 4; margin-top: 0; } }
+
+/* ---------- 캘린더 월별 메모 ---------- */
+.mmemo { display: block; margin: 0 0 12px; padding: 10px 14px; border-radius: 12px; background: #fffbea; border: 1px solid #f5e3a3; color: var(--ink); cursor: text; text-align: left; }
+.mmemo:hover { border-color: #e9cd6b; }
+.mmemo.empty { background: var(--surface-2); border: 1px dashed var(--line); }
+.mmemo-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; font-weight: 700; color: #8a6d00; margin-bottom: 3px; }
+.mmemo.empty .mmemo-h { color: var(--muted); }
+.mmemo-pen { color: #b59a3b; font-weight: 400; }
+.mmemo-t { font-size: 13.5px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
+.mmemo.editing { cursor: auto; border-color: #e9cd6b; box-shadow: 0 0 0 3px #fff3c4; }
+.mmemo textarea { width: 100%; min-height: 72px; resize: vertical; border: 0; background: transparent; font: inherit; font-size: 13.5px; line-height: 1.55; padding: 0; outline: none; }
